@@ -90,6 +90,55 @@ def main():
     if not sahneler:
         sys.exit("Sahne yok")
 
+    son = p.get("son") or {}
+    firma = (son.get("ad") or "").strip()
+    web = (son.get("web") or "").strip()
+    tel = (son.get("telefon") or "").strip()
+
+    # Logo (isteğe bağlı, PNG önerilir)
+    logo = None
+    lurl = (son.get("logo") or "").strip()
+    if lurl.startswith("http"):
+        try:
+            logo = os.path.join(TMP, "logo.img")
+            if not indir(lurl, logo):
+                logo = None
+        except Exception as e:
+            print("Logo indirilemedi:", e)
+            logo = None
+
+    def marka(zincir_ust):
+        """Her karede: üstte firma şeridi (logo + ad + web), altta telefon / web şeridi."""
+        z = [f"drawbox=x=0:y=0:w=iw:h=150:color=0x{renk}@0.92:t=fill"]
+        sol = 220 if logo else 0
+        if firma:
+            tf = yaz(f"m{_sayac[0]}a.txt", firma); _sayac[0] += 1
+            if logo:
+                z.append(f"drawtext=fontfile='{FONT}':textfile='{esc(tf)}':expansion=none:fontcolor=white:fontsize=50:x={sol}:y=30")
+            else:
+                z.append(f"drawtext=fontfile='{FONT}':textfile='{esc(tf)}':expansion=none:fontcolor=white:fontsize=54:x=(w-text_w)/2:y=26")
+        if web:
+            tw = yaz(f"m{_sayac[0]}b.txt", web); _sayac[0] += 1
+            x = f"{sol}" if logo else "(w-text_w)/2"
+            z.append(f"drawtext=fontfile='{FONT2}':textfile='{esc(tw)}':expansion=none:fontcolor=white@0.92:fontsize=34:x={x}:y=92")
+        alt = "   ".join(x for x in [("☎ " + tel) if tel else "", web] if x)
+        if alt:
+            z.append(f"drawbox=x=0:y=ih-110:w=iw:h=110:color=0x{renk}@0.92:t=fill")
+            ta = yaz(f"m{_sayac[0]}c.txt", alt); _sayac[0] += 1
+            z.append(f"drawtext=fontfile='{FONT}':textfile='{esc(ta)}':expansion=none:fontcolor=white:fontsize=40:x=(w-text_w)/2:y=h-75")
+        return zincir_ust + z
+
+    def kodla(girdiler, zincir, cikti, kare):
+        """zincir: [0:v] üzerinde uygulanacak filtreler; logo varsa sol üste bindirilir."""
+        if logo:
+            fc = f"[0:v]{','.join(zincir)}[v0];[1:v]scale=-1:120[lg];[v0][lg]overlay=40:15,format=yuv420p[v]"
+            girdi = girdiler + ["-i", logo]
+        else:
+            fc = f"[0:v]{','.join(zincir)},format=yuv420p[v]"
+            girdi = girdiler
+        run(["ffmpeg", "-y"] + girdi + ["-filter_complex", fc, "-map", "[v]", "-frames:v", str(kare), "-r", str(FPS),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
+
     parcalar = []
     baslik = (p.get("baslik") or "").strip()
     for i, s in enumerate(sahneler):
@@ -97,37 +146,37 @@ def main():
         if not indir(s["gorsel"], img):
             sys.exit(f"Görsel indirilemedi: {s['gorsel']}")
         kare = sure * FPS
-        # Ken Burns: hafif yakınlaşma, tek kare girdiyle zoompan
+        # Ken Burns: hafif yakınlaşma / uzaklaşma (tek kare girdi)
         z = "min(zoom+0.0010,1.15)" if i % 2 == 0 else "if(eq(on,0),1.15,max(zoom-0.0010,1.0))"
-        vf = (
-            f"scale={int(W*1.2)}:{int(H*1.2)}:force_original_aspect_ratio=increase,crop={int(W*1.2)}:{int(H*1.2)},"
-            f"zoompan=z='{z}':d={kare}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS},"
-            # Alt ve üst karartma (yazı okunurluğu)
-            f"drawbox=x=0:y=ih-600:w=iw:h=600:color=black@0.45:t=fill"
-        )
-        zincir = satirlar(s.get("yazi", ""), 22, 60, "h-330")
+        zincir = [
+            f"scale={int(W*1.2)}:{int(H*1.2)}:force_original_aspect_ratio=increase,crop={int(W*1.2)}:{int(H*1.2)}",
+            f"zoompan=z='{z}':d={kare}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS}",
+            "drawbox=x=0:y=ih-660:w=iw:h=550:color=black@0.45:t=fill",
+        ]
+        zincir += satirlar(s.get("yazi", ""), 22, 60, "h-390")
         if i == 0 and baslik:
-            vf += f",drawbox=x=0:y=0:w=iw:h=500:color=0x{renk}@0.85:t=fill"
-            zincir += satirlar(p.get("baslik", ""), 20, 70, "270", golge=False)
-        if zincir:
-            vf += "," + ",".join(zincir)
-        vf += f",fade=t=in:st=0:d=0.35,fade=t=out:st={sure-0.35}:d=0.35,format=yuv420p"
+            zincir.append(f"drawbox=x=0:y=150:w=iw:h=440:color=0x{renk}@0.80:t=fill")
+            zincir += satirlar(baslik, 20, 70, "370", golge=False)
+        zincir = marka(zincir)
+        zincir += ["fade=t=in:st=0:d=0.35", f"fade=t=out:st={sure-0.35}:d=0.35"]
         cikti = os.path.join(TMP, f"p{i}.mp4")
-        run(["ffmpeg", "-y", "-i", img, "-vf", vf, "-frames:v", str(kare), "-r", str(FPS),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
+        kodla(["-i", img], zincir, cikti, kare)
         parcalar.append(cikti)
 
     # Kapanış kartı
-    son = p.get("son") or {}
-    zincir = satirlar(son.get("ad", ""), 18, 84, "h/2-230", golge=False)
+    zincir = satirlar(firma, 18, 84, "h/2-230", golge=False)
     zincir += satirlar(son.get("slogan", ""), 26, 50, "h/2-40", font=FONT2, golge=False)
-    zincir += satirlar(son.get("web", ""), 28, 56, "h/2+170", golge=False)
-    zincir += satirlar(son.get("telefon", ""), 28, 56, "h/2+260", golge=False)
-    vf = ",".join(zincir + ["drawbox=x=(iw-600)/2:y=ih/2+80:w=600:h=4:color=white@0.7:t=fill", "fade=t=in:st=0:d=0.4", "format=yuv420p"])
+    zincir += satirlar(web, 28, 56, "h/2+170", golge=False)
+    zincir += satirlar(tel, 28, 56, "h/2+260", golge=False)
+    zincir += ["drawbox=x=(iw-600)/2:y=ih/2+80:w=600:h=4:color=white@0.7:t=fill", "fade=t=in:st=0:d=0.4"]
     cikti = os.path.join(TMP, "son.mp4")
-    run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x{renk}:s={W}x{H}:r={FPS}:d=3",
-         "-vf", vf,
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
+    if logo:
+        fc = f"[0:v]{','.join(zincir)}[v0];[1:v]scale=-1:220[lg];[v0][lg]overlay=(W-w)/2:H/2-560,format=yuv420p[v]"
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x{renk}:s={W}x{H}:r={FPS}:d=3", "-i", logo,
+             "-filter_complex", fc, "-map", "[v]", "-t", "3", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
+    else:
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x{renk}:s={W}x{H}:r={FPS}:d=3",
+             "-vf", ",".join(zincir + ["format=yuv420p"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
     parcalar.append(cikti)
 
     liste = yaz("liste.txt", "".join(f"file '{os.path.abspath(x)}'\n" for x in parcalar))
