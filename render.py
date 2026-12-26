@@ -108,27 +108,19 @@ def main():
                     bas = f.read(400).lower()
                 if lurl.lower().split("?")[0].endswith(".svg") or b"<svg" in bas or bas.lstrip().startswith(b"<?xml"):
                     png = os.path.join(TMP, "logo.png")
-                    r = subprocess.run(["rsvg-convert", "-h", "300", logo, "-o", png])
+                    r = subprocess.run(["rsvg-convert", "-h", "400", "-b", "none", logo, "-o", png])
                     logo = png if r.returncode == 0 and os.path.exists(png) else None
         except Exception as e:
             print("Logo indirilemedi:", e)
             logo = None
 
-    if logo:
-        # Şeffaf logoyu beyaz zemine oturt (her renkte okunur)
-        duz = os.path.join(TMP, "logo_duz.png")
-        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", logo, "-filter_complex",
-                            "[0:v]format=rgba,split[a][b];[a]drawbox=c=white:t=fill[w];[w][b]overlay,format=rgb24",
-                            "-frames:v", "1", duz])
-        if r.returncode == 0 and os.path.exists(duz):
-            logo = duz
     logo_g = 0
     if logo:
         try:
             r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", logo],
                                stdout=subprocess.PIPE, text=True)
             lw, lh = [int(x) for x in r.stdout.strip().split(",")[:2]]
-            logo_g = int(lw * 96 / lh) + 28
+            logo_g = int(lw * 110 / lh)
             if logo_g > 520:
                 logo_g = 520
         except Exception:
@@ -138,16 +130,18 @@ def main():
         """Her karede: üstte firma şeridi (logo + ad + web), altta telefon / web şeridi."""
         z = [f"drawbox=x=0:y=0:w=iw:h=150:color=0x{renk}@0.92:t=fill"]
         sol = (logo_g + 60) if logo else 0
-        if firma:
-            tf = yaz(f"m{_sayac[0]}a.txt", firma); _sayac[0] += 1
-            if logo:
-                z.append(f"drawtext=fontfile='{FONT}':textfile='{esc(tf)}':expansion=none:fontcolor=white:fontsize=50:x={sol}:y=30")
-            else:
+        if logo:
+            # Logo firma adını zaten taşıyor: yanına yalnız web adresi (sağa yaslı)
+            if web:
+                tw = yaz(f"m{_sayac[0]}b.txt", web); _sayac[0] += 1
+                z.append(f"drawtext=fontfile='{FONT2}':textfile='{esc(tw)}':expansion=none:fontcolor=white:fontsize=34:x=w-text_w-36:y=58")
+        else:
+            if firma:
+                tf = yaz(f"m{_sayac[0]}a.txt", firma); _sayac[0] += 1
                 z.append(f"drawtext=fontfile='{FONT}':textfile='{esc(tf)}':expansion=none:fontcolor=white:fontsize=54:x=(w-text_w)/2:y=26")
-        if web:
-            tw = yaz(f"m{_sayac[0]}b.txt", web); _sayac[0] += 1
-            x = f"{sol}" if logo else "(w-text_w)/2"
-            z.append(f"drawtext=fontfile='{FONT2}':textfile='{esc(tw)}':expansion=none:fontcolor=white@0.92:fontsize=34:x={x}:y=92")
+            if web:
+                tw = yaz(f"m{_sayac[0]}b.txt", web); _sayac[0] += 1
+                z.append(f"drawtext=fontfile='{FONT2}':textfile='{esc(tw)}':expansion=none:fontcolor=white@0.92:fontsize=34:x=(w-text_w)/2:y=92")
         alt = "   ".join(x for x in [("☎ " + tel) if tel else "", web] if x)
         if alt:
             z.append(f"drawbox=x=0:y=ih-110:w=iw:h=110:color=0x{renk}@0.92:t=fill")
@@ -158,8 +152,8 @@ def main():
     def kodla(girdiler, zincir, cikti, kare):
         """zincir: [0:v] üzerinde uygulanacak filtreler; logo varsa sol üste bindirilir."""
         if logo:
-            fc = (f"[0:v]{','.join(zincir)}[v0];[1:v]scale=-2:96,format=rgba,pad=iw+28:ih+24:14:12:color=white[lg];"
-                  f"[v0][lg]overlay=30:15,format=yuv420p[v]")
+            fc = (f"[0:v]{','.join(zincir)}[v0];[1:v]scale=-2:110,format=rgba[lg];"
+                  f"[v0][lg]overlay=30:20:format=auto,format=yuv420p[v]")
             girdi = girdiler + ["-i", logo]
         else:
             fc = f"[0:v]{','.join(zincir)},format=yuv420p[v]"
@@ -199,8 +193,8 @@ def main():
     zincir += ["drawbox=x=(iw-600)/2:y=ih/2+80:w=600:h=4:color=white@0.7:t=fill", "fade=t=in:st=0:d=0.4"]
     cikti = os.path.join(TMP, "son.mp4")
     if logo:
-        fc = (f"[0:v]{','.join(zincir)}[v0];[1:v]scale=-2:200,format=rgba,pad=iw+60:ih+50:30:25:color=white[lg];"
-              f"[v0][lg]overlay=(W-w)/2:H/2-600,format=yuv420p[v]")
+        fc = (f"[0:v]{','.join(zincir)}[v0];[1:v]scale='min(800,iw*240/ih)':-2,format=rgba[lg];"
+              f"[v0][lg]overlay=(W-w)/2:H/2-600:format=auto,format=yuv420p[v]")
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x{renk}:s={W}x{H}:r={FPS}:d=3", "-i", logo,
              "-filter_complex", fc, "-map", "[v]", "-t", "3", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", cikti])
     else:
